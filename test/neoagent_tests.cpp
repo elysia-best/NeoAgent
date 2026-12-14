@@ -312,3 +312,31 @@ TEST_CASE("SessionStorage lists summaries, resolves prefixes, and resumes sessio
 
   std::filesystem::remove_all(tmp);
 }
+
+TEST_CASE("System prompt loads CLAUDE.md/AGENTS.md and supports override/append", "[prompt]") {
+  const auto tmp = std::filesystem::temp_directory_path() / "neoagent_prompt_test";
+  std::filesystem::remove_all(tmp);
+  std::filesystem::create_directories(tmp);
+  {
+    std::ofstream(tmp / "CLAUDE.md") << "Follow CLAUDE rules.\n";
+    std::ofstream(tmp / "AGENTS.md") << "Follow AGENTS rules.\n";
+  }
+
+  neoagent::config::Settings settings;
+  neoagent::core::QueryEngine eng(tmp, settings, nullptr, std::make_unique<MockProvider>());
+  const std::string def_prompt = eng.build_system_prompt();
+  CHECK(def_prompt.find("C++23") == std::string::npos);
+  CHECK(def_prompt.find("Follow CLAUDE rules.") != std::string::npos);
+  CHECK(def_prompt.find("Follow AGENTS rules.") != std::string::npos);
+
+  settings.system_prompt = "Custom base prompt.";
+  settings.append_system_prompt = "Extra appended rule.";
+  neoagent::core::QueryEngine eng2(tmp, settings, nullptr, std::make_unique<MockProvider>());
+  const std::string custom_prompt = eng2.build_system_prompt();
+  CHECK(custom_prompt.find("Custom base prompt.") != std::string::npos);
+  CHECK(custom_prompt.find("You are NeoAgent") == std::string::npos);
+  CHECK(custom_prompt.find("Follow CLAUDE rules.") != std::string::npos);
+  CHECK(custom_prompt.find("Extra appended rule.") != std::string::npos);
+
+  std::filesystem::remove_all(tmp);
+}

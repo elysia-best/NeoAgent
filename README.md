@@ -163,13 +163,17 @@ TUI 内置斜杠命令（输入 `/` 即可弹出实时补全菜单，支持 `Tab
 - `/sandbox on|off|status`
 - `/status` · `/clear` · `/help` · `/exit`
 
-### 无头模式 (`--print`)
+### 无头模式 (`--print`) 与系统提示词
 ```bash
 ./neoagent --provider deepseek --model deepseek-chat -p "总结当前目录结构"
 ./neoagent --output-format json -p "列出所有 C++ 源文件"
 ./neoagent --plan -p "为缓存模块制定实现计划"
 ./neoagent --goal "修复所有单元测试并确保构建通过" -p "开始执行"
+./neoagent --system-prompt "你是一个代码审查专家" -p "审查最近修改"
+./neoagent --append-system-prompt "请始终用中文简洁回答"
 ```
+
+> 启动时会自动读取当前工作目录下的 `CLAUDE.md`、`AGENTS.md` 和 `CLAUDE.local.md` 并注入系统提示词。
 
 ### ACP 协议模式 (`--acp`)
 供支持 Agent Client Protocol 的编辑器 / IDE 作为子进程拉起：

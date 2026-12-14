@@ -4,6 +4,7 @@
 #include "neoagent/sandbox/sandbox.hpp"
 
 #include <chrono>
+#include <fstream>
 #include <future>
 #include <map>
 #include <sstream>
@@ -108,19 +109,45 @@ void QueryEngine::clear_conversation() {
 
 std::string QueryEngine::build_system_prompt() const {
   std::ostringstream oss;
-  oss << "You are NeoAgent, a high-performance C++23 AI coding agent.\n"
-      << "Working directory: " << working_dir_.string() << "\n"
+  if (!settings_.system_prompt.empty()) {
+    oss << settings_.system_prompt << "\n";
+  } else {
+    oss << "You are NeoAgent, a high-performance AI coding agent.\n"
+        << "Working directory: " << working_dir_.string() << "\n"
 #ifdef _WIN32
-      << "Platform: Windows\n"
+        << "Platform: Windows\n"
 #else
-      << "Platform: Linux\n"
+        << "Platform: Linux\n"
 #endif
-      << "Sandbox: " << (settings_.sandbox_enabled ? sandbox::SandboxRunner::describe_capabilities() : "disabled")
-      << "\n"
-      << "Permission mode: " << to_string(permissions_.mode) << "\n\n"
-      << "Use the available tools (FileRead, FileWrite, FileEdit, Glob, Grep, Shell, WebSearch, "
-         "WebFetch, TodoWrite, EnterPlanMode, ExitPlanMode, Goal, AskUserQuestion) to inspect the "
-         "codebase, implement changes accurately, and verify your work.\n";
+        << "Sandbox: "
+        << (settings_.sandbox_enabled ? sandbox::SandboxRunner::describe_capabilities() : "disabled")
+        << "\n"
+        << "Permission mode: " << to_string(permissions_.mode) << "\n\n"
+        << "Use the available tools (FileRead, FileWrite, FileEdit, Glob, Grep, Shell, WebSearch, "
+           "WebFetch, TodoWrite, EnterPlanMode, ExitPlanMode, Goal, AskUserQuestion) to inspect "
+           "the codebase, implement changes accurately, and verify your work.\n";
+  }
+
+  // Load project instruction files from working directory (CLAUDE.md, AGENTS.md, CLAUDE.local.md)
+  constexpr size_t kMaxInstructionBytes = 32 * 1024;
+  for (const char* filename : {"CLAUDE.md", "AGENTS.md", "CLAUDE.local.md"}) {
+    const auto fpath = working_dir_ / filename;
+    std::ifstream ifs(fpath, std::ios::binary);
+    if (!ifs) continue;
+    std::ostringstream buf;
+    buf << ifs.rdbuf();
+    std::string content = buf.str();
+    if (content.empty()) continue;
+    if (content.size() > kMaxInstructionBytes) {
+      content.resize(kMaxInstructionBytes);
+      content += "\n... [truncated]";
+    }
+    oss << "\n# Project Instructions (" << filename << ")\n" << content << "\n";
+  }
+
+  if (!settings_.append_system_prompt.empty()) {
+    oss << "\n" << settings_.append_system_prompt << "\n";
+  }
 
   if (permissions_.mode == PermissionMode::Plan) {
     oss << "\n[PLAN MODE ACTIVE]\n"

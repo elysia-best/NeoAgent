@@ -35,6 +35,8 @@ int main(int argc, char** argv) {
   std::string resume_id;
   std::string sandbox_flag;
   std::string config_file;
+  std::string system_prompt;
+  std::string append_system_prompt;
   int max_turns = 0;
 
   app.add_flag("-v,--version", show_version, "Print version information and exit");
@@ -53,6 +55,9 @@ int main(int argc, char** argv) {
   app.add_option("--sandbox", sandbox_flag, "Enable or disable command sandbox: on|off");
   app.add_option("--max-turns", max_turns, "Maximum agent turns per prompt");
   app.add_option("--config", config_file, "Explicit settings JSON path");
+  app.add_option("--system-prompt", system_prompt, "Replace the default base system prompt");
+  app.add_option("--append-system-prompt", append_system_prompt,
+                 "Append custom instructions to the system prompt");
 
   CLI11_PARSE(app, argc, argv);
 
@@ -79,6 +84,8 @@ int main(int argc, char** argv) {
   if (sandbox_flag == "off" || sandbox_flag == "false") settings.sandbox_enabled = false;
   else if (sandbox_flag == "on" || sandbox_flag == "true") settings.sandbox_enabled = true;
   if (max_turns > 0) settings.max_turns = max_turns;
+  if (!system_prompt.empty()) settings.system_prompt = system_prompt;
+  if (!append_system_prompt.empty()) settings.append_system_prompt = append_system_prompt;
 
   // Mode 1: ACP stdio JSON-RPC 2.0 server
   if (acp_mode) {

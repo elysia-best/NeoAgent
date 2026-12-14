@@ -94,9 +94,9 @@ class QueryEngine {
   const std::vector<tools::TodoItem>& todos() const noexcept { return todos_; }
   const SessionStorage& storage() const noexcept { return storage_; }
   tools::ToolRegistry& tools() noexcept { return tools_; }
+  std::string build_system_prompt() const;
 
  private:
-  std::string build_system_prompt() const;
   void compact_if_needed(const AgentEventCallback& on_event);
   void ensure_provider();
   static int64_t now_ms();

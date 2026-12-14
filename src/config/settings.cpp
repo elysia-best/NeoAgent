@@ -178,6 +178,10 @@ void merge_settings_file(Settings& s, const std::filesystem::path& path) {
     if (j.contains("permissionMode")) s.permission_mode = j["permissionMode"].get<std::string>();
     if (j.contains("webSearchAdapter")) s.web_search_adapter = j["webSearchAdapter"].get<std::string>();
     if (j.contains("plansDirectory")) s.plans_directory = j["plansDirectory"].get<std::string>();
+    if (j.contains("systemPrompt")) s.system_prompt = j["systemPrompt"].get<std::string>();
+    if (j.contains("appendSystemPrompt")) {
+      s.append_system_prompt = j["appendSystemPrompt"].get<std::string>();
+    }
     if (j.contains("maxTurns")) s.max_turns = j["maxTurns"].get<int>();
     if (j.contains("maxTokens")) s.max_tokens = j["maxTokens"].get<int>();
     if (j.contains("sandbox") && j["sandbox"].is_object()) {

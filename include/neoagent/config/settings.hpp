@@ -30,6 +30,8 @@ struct Settings {
   std::string tavily_endpoint = "https://api.tavily.com/search";
   std::string brave_endpoint = "https://api.search.brave.com/res/v1/web/search";
   std::string plans_directory;
+  std::string system_prompt;
+  std::string append_system_prompt;
   int max_turns = 50;
   int max_tokens = 8192;
   int64_t compact_token_threshold = 120000;
