@@ -1,208 +1,152 @@
-name: ci
+name: CI/CD (GCC Windows & Linux)
+
 on:
-  pull_request:
-  release:
-    types: [published]
   push:
-    tags:
-    branches:
-      - main
-      - develop
+    branches: [main, master]
+    tags: ["v*"]
+  pull_request:
+    branches: [main, master]
+  workflow_dispatch:
 
-env:
-  CLANG_TIDY_VERSION: "19.1.1"
-  VERBOSE: 1
+permissions:
+  contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
-  Test:
-    name: ${{matrix.os}} ${{matrix.compiler}} ${{matrix.build_type}} ${{matrix.packaging_maintainer_mode == 'ON' && '(maintainer mode)' || ''}}
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-
-      # Recommendations:
-      #   * support at least 2 operating systems
-      #   * support at least 2 compilers
-      #   * make sure all supported configurations for your project are built
-      #
-      # Disable/enable builds in this list to meet the above recommendations
-      # and your own projects needs
-      matrix:
-        os:
-          - ubuntu-latest
-          - macos-latest
-          - windows-latest
-        compiler:
-          # you can specify the version after `-` like "llvm-15.0.2".
-          - llvm-19.1.1
-          - gcc-14
-        generator:
-          - "Ninja Multi-Config"
-        build_type:
-          - Release
-          - Debug
-        packaging_maintainer_mode:
-          - ON
-          - OFF
-        build_shared:
-          - OFF
-
-        exclude:
-          # mingw is determined by this author to be too buggy to support
-          - os: windows-latest
-            compiler: gcc-14
-
-        include:
-          # Add appropriate variables for gcov version required. This will intentionally break
-          # if you try to use a compiler that does not have gcov set
-          - compiler: gcc-14
-            gcov_executable: gcov-14
-            enable_ipo: On
-
-          - compiler: llvm-19.1.1
-            enable_ipo: Off
-            gcov_executable: "llvm-cov gcov"
-
-          - os: macos-latest
-            enable_ipo: Off
-
-          # Set up preferred package generators, for given build configurations
-          - build_type: Release
-            packaging_maintainer_mode: On
-            package_generator: TBZ2
-
-          # This exists solely to make sure a non-multiconfig build works
-          - os: ubuntu-latest
-            compiler: gcc-14
-            generator: "Unix Makefiles"
-            build_type: Debug
-            gcov_executable: gcov-14
-            packaging_maintainer_mode: On
-            enable_ipo: Off
-
-          # Windows msvc builds
-          - os: windows-latest
-            compiler: msvc
-            generator: "Visual Studio 17 2022"
-            build_type: Debug
-            packaging_maintainer_mode: On
-            enable_ipo: On
-
-          - os: windows-latest
-            compiler: msvc
-            generator: "Visual Studio 17 2022"
-            build_type: Release
-            packaging_maintainer_mode: On
-            enable_ipo: On
-
-          - os: windows-latest
-            compiler: msvc
-            generator: "Visual Studio 17 2022"
-            build_type: Debug
-            packaging_maintainer_mode: Off
-
-          - os: windows-latest
-            compiler: msvc
-            generator: "Visual Studio 17 2022"
-            build_type: Release
-            packaging_maintainer_mode: Off
-            package_generator: ZIP
-
-          - os: windows-latest
-            compiler: msvc
-            generator: "Visual Studio 17 2022"
-            build_type: Release
-            packaging_maintainer_mode: On
-            enable_ipo: On
-            build_shared: On
-
-
+  build-linux-gcc:
+    name: Linux x86_64 (GCC Static)
+    runs-on: ubuntu-24.04
     steps:
-      - name: Check for llvm version mismatches
-        if: ${{ contains(matrix.compiler, 'llvm') && !contains(matrix.compiler, env.CLANG_TIDY_VERSION) }}
-        uses: actions/github-script@v9
-        with:
-          script: |
-            core.setFailed('There is a mismatch between configured llvm compiler and clang-tidy version chosen')
+      - name: Checkout repository
+        uses: actions/checkout@v4
 
-      - uses: actions/checkout@v7
-
-      - name: Setup Cache
-        uses: ./.github/actions/setup_cache
-        with:
-          compiler: ${{ matrix.compiler }}
-          build_type: ${{ matrix.build_type }}
-          packaging_maintainer_mode: ${{ matrix.packaging_maintainer_mode }}
-          generator: ${{ matrix.generator }}
-
-      - name: Project Name
-        uses: cardinalby/export-env-action@v2
-        with:
-          envFile: '.github/constants.env'
-
-
-      - name: Setup Cpp
-        uses: aminya/setup-cpp@v1
-        with:
-          compiler: ${{ matrix.compiler }}
-          vcvarsall: ${{ contains(matrix.os, 'windows' )}}
-
-          cmake: true
-          ninja: true
-          vcpkg: false
-          ccache: true
-          clangtidy: ${{ env.CLANG_TIDY_VERSION }}
-
-
-          cppcheck: true
-
-          gcovr: true
-          opencppcoverage: true
-
-      - name: Configure CMake
+      - name: Install GCC, CMake, Ninja, and static OpenSSL
         run: |
-          cmake -S . -B ./build -G "${{matrix.generator}}" -D${{ env.PROJECT_NAME }}_ENABLE_IPO=${{matrix.enable_ipo }} -DCMAKE_BUILD_TYPE:STRING=${{matrix.build_type}} -D${{ env.PROJECT_NAME }}_PACKAGING_MAINTAINER_MODE:BOOL=${{matrix.packaging_maintainer_mode}} -D${{ env.PROJECT_NAME }}_ENABLE_COVERAGE:BOOL=${{ matrix.build_type == 'Debug' }} -DGIT_SHA:STRING=${{ github.sha }}
+          sudo apt-get update
+          sudo apt-get install -y g++ cmake ninja-build libssl-dev
+
+      - name: Configure (linux-gcc-release)
+        run: |
+          cmake --preset linux-gcc-release \
+            -DNEOAGENT_STATIC_LINK=ON \
+            -DGIT_SHA=${{ github.sha }}
 
       - name: Build
-        # Execute the build.  You can specify a specific target with "--target <NAME>"
         run: |
-          cmake --build ./build --config ${{matrix.build_type}}
+          cmake --build out/build/linux-gcc-release -j "$(nproc)"
 
-      - name: Unix - Test and coverage
-        if: runner.os != 'Windows'
-        working-directory: ./build
-        # Execute tests defined by the CMake configuration.
-        # See https://cmake.org/cmake/help/latest/manual/ctest.1.html for more detail
+      - name: Run unit & CLI tests
         run: |
-          ctest -C ${{matrix.build_type}}
-          gcovr -j ${{env.nproc}} --root ../ --print-summary --xml-pretty --xml coverage.xml . --gcov-executable '${{ matrix.gcov_executable }}'
+          ctest --test-dir out/build/linux-gcc-release --output-on-failure
 
-      - name: Windows - Test and coverage
-        if: runner.os == 'Windows'
-        working-directory: ./build
+      - name: Smoke test CLI, ACP handshake, and linkage
         run: |
-          OpenCppCoverage.exe --export_type cobertura:coverage.xml --cover_children -- ctest -C ${{matrix.build_type}}
+          ./out/build/linux-gcc-release/src/neoagent --version
+          echo '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1}}' \
+            | ./out/build/linux-gcc-release/src/neoagent --acp \
+            | grep -q '"protocolVersion":1'
+          ldd ./out/build/linux-gcc-release/src/neoagent || true
 
-      - name: CPack
-        if: matrix.package_generator != ''
-        working-directory: ./build
+      - name: Stage artifact
         run: |
-          cpack -C ${{matrix.build_type}} -G ${{matrix.package_generator}}
+          mkdir -p dist/neoagent-linux-x86_64
+          cp out/build/linux-gcc-release/src/neoagent dist/neoagent-linux-x86_64/
+          cp LICENSE dist/neoagent-linux-x86_64/
+          cp -r THIRD_PARTY_LICENSES dist/neoagent-linux-x86_64/
+          tar -czf dist/neoagent-linux-x86_64.tar.gz -C dist neoagent-linux-x86_64
 
-      - name: Publish Tagged Release
-        uses: softprops/action-gh-release@v3
-        if: ${{ startsWith(github.ref, 'refs/tags/') && matrix.package_generator != '' }}
+      - name: Upload Linux binary artifact
+        uses: actions/upload-artifact@v4
         with:
+          name: neoagent-linux-x86_64-gcc
+          path: |
+            dist/neoagent-linux-x86_64/neoagent
+            dist/neoagent-linux-x86_64.tar.gz
+          retention-days: 30
+
+  build-windows-gcc:
+    name: Windows x86_64 (MinGW-w64 GCC Static)
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup MSYS2 UCRT64 GCC toolchain & static OpenSSL
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-ninja
+            mingw-w64-ucrt-x86_64-openssl
+
+      - name: Configure (windows-mingw-release)
+        run: |
+          cmake --preset windows-mingw-release \
+            -DNEOAGENT_STATIC_LINK=ON \
+            -DOPENSSL_ROOT_DIR=/ucrt64 \
+            -DOPENSSL_USE_STATIC_LIBS=ON \
+            -DGIT_SHA=${{ github.sha }}
+
+      - name: Build
+        run: |
+          cmake --build out/build/windows-mingw-release -j "$(nproc)"
+
+      - name: Run unit & CLI tests
+        run: |
+          ctest --test-dir out/build/windows-mingw-release --output-on-failure
+
+      - name: Smoke test CLI, ACP handshake, and static DLL dependencies
+        run: |
+          ./out/build/windows-mingw-release/src/neoagent.exe --version
+          echo '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1}}' \
+            | ./out/build/windows-mingw-release/src/neoagent.exe --acp \
+            | grep -q '"protocolVersion":1'
+          objdump -p ./out/build/windows-mingw-release/src/neoagent.exe | grep "DLL Name"
+
+      - name: Stage artifact
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist/neoagent-windows-x86_64 | Out-Null
+          Copy-Item out/build/windows-mingw-release/src/neoagent.exe dist/neoagent-windows-x86_64/
+          Copy-Item LICENSE dist/neoagent-windows-x86_64/
+          Copy-Item -Recurse THIRD_PARTY_LICENSES dist/neoagent-windows-x86_64/
+          Compress-Archive -Path dist/neoagent-windows-x86_64 -DestinationPath dist/neoagent-windows-x86_64.zip -Force
+
+      - name: Upload Windows binary artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: neoagent-windows-x86_64-gcc
+          path: |
+            dist/neoagent-windows-x86_64/neoagent.exe
+            dist/neoagent-windows-x86_64.zip
+          retention-days: 30
+
+  release:
+    name: Publish GitHub Release
+    needs: [build-linux-gcc, build-windows-gcc]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download all artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
           files: |
-            build/*-*${{ matrix.build_type }}*-*.*
-
-
-      - name: Publish to codecov
-        uses: codecov/codecov-action@v7
-        with:
-          fail_ci_if_error: true # we weren't posting previously
-          flags: ${{ runner.os }}
-          name: ${{ runner.os }}-coverage
-          token: ${{ secrets.CODECOV_TOKEN }}
-          files: ./build/coverage.xml
+            artifacts/neoagent-linux-x86_64-gcc/neoagent-linux-x86_64.tar.gz
+            artifacts/neoagent-windows-x86_64-gcc/neoagent-windows-x86_64.zip
