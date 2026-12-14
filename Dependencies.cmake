@@ -99,8 +99,8 @@ function(neoagent_setup_dependencies)
   endif()
   cpmaddpackage(
     NAME curl
-    VERSION 8.11.1
-    URL "https://github.com/curl/curl/releases/download/curl-8_11_1/curl-8.11.1.tar.xz"
+    VERSION 8.24.0
+    URL "https://github.com/curl/curl/releases/download/curl-8_24_0/curl-8.24.0.tar.xz"
     SYSTEM YES
     OPTIONS
       "BUILD_SHARED_LIBS OFF"
