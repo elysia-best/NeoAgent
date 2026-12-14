@@ -8,6 +8,7 @@
 #include <rtxui/rtxui.hpp>
 
 #include <algorithm>
+#include <chrono>
 #include <future>
 #include <memory>
 #include <mutex>
@@ -72,6 +73,68 @@ void Fields(const UiResumeItem& s, FieldSink& out) {
 }
 
 namespace {
+
+// Truncate UTF-8 string cleanly by display columns (CJK counts as 2) so rows never wrap.
+std::string truncate_display_width(std::string_view s, size_t max_cols) {
+  std::string out;
+  size_t cols = 0;
+  size_t i = 0;
+  while (i < s.size()) {
+    unsigned char c = static_cast<unsigned char>(s[i]);
+    size_t char_len = 1;
+    size_t char_cols = 1;
+    if (c < 0x80) {
+      char_len = 1;
+      char_cols = 1;
+    } else if ((c & 0xE0) == 0xC0) {
+      char_len = 2;
+      char_cols = 1;
+    } else if ((c & 0xF0) == 0xE0) {
+      char_len = 3;
+      char_cols = 2;  // CJK / fullwidth
+    } else if ((c & 0xF8) == 0xF0) {
+      char_len = 4;
+      char_cols = 2;
+    }
+    if (i + char_len > s.size()) break;
+    if (cols + char_cols > max_cols) {
+      out += "...";
+      break;
+    }
+    if (c == '\r' || c == '\n' || c == '\t') {
+      out.push_back(' ');
+    } else {
+      out.append(s.substr(i, char_len));
+    }
+    cols += char_cols;
+    i += char_len;
+  }
+  return out;
+}
+
+std::string truncate_modal_detail(const std::string& raw, size_t max_lines = 8, size_t max_chars = 480) {
+  std::istringstream iss(raw);
+  std::ostringstream oss;
+  std::string line;
+  size_t lines = 0;
+  size_t chars = 0;
+  bool truncated = false;
+  while (std::getline(iss, line)) {
+    if (lines >= max_lines || chars >= max_chars) {
+      truncated = true;
+      break;
+    }
+    if (line.size() > 100) {
+      line = truncate_display_width(line, 96);
+    }
+    if (lines > 0) oss << "\n";
+    oss << line;
+    chars += line.size();
+    ++lines;
+  }
+  if (truncated) oss << "\n... (truncated)";
+  return oss.str();
+}
 
 constexpr std::string_view kMarkdownStylesheet = R"css(
   h1 { color: #38bdf8; font-weight: bold; margin-bottom: 1; }
@@ -146,9 +209,13 @@ class NeoAgentTuiComponent : public Component<NeoAgentTuiComponent> {
   std::vector<UiResumeItem> resume_sessions;
   size_t selected_resume_idx = 0;
 
+  bool show_composer() const { return !has_resume_picker && !has_pending_permission; }
+
   std::mutex worker_mutex;
   std::stop_source active_stop;
   std::shared_ptr<std::promise<core::PermissionResponse>> pending_perm_promise;
+  std::chrono::steady_clock::time_point last_ctrl_c_{};
+  bool ctrl_c_armed_ = false;
 
   void RefreshStatus() {
     app_title = "NeoAgent v" + std::string(config::kProjectVersion);
@@ -248,7 +315,7 @@ class NeoAgentTuiComponent : public Component<NeoAgentTuiComponent> {
       item.short_id = s.session_id.substr(0, std::min<size_t>(8, s.session_id.size()));
       item.updated_at = s.updated_at;
       item.count = std::to_string(s.message_count) + " msgs";
-      item.preview = s.preview;
+      item.preview = truncate_display_width(s.preview, 44);
       item.selected = (i == 0);
       resume_sessions.push_back(std::move(item));
     }
@@ -622,7 +689,37 @@ class NeoAgentTuiComponent : public Component<NeoAgentTuiComponent> {
   }
 
   bool OnEvent(Event event) override {
+    if (event == Event::CtrlC()) {
+      const auto now = std::chrono::steady_clock::now();
+      const auto elapsed_ms =
+          std::chrono::duration_cast<std::chrono::milliseconds>(now - last_ctrl_c_).count();
+      if (ctrl_c_armed_ && elapsed_ms <= 2000) {
+        if (is_running) StopWorker();
+        if (screen_ptr) screen_ptr->Exit();
+        return true;
+      }
+      ctrl_c_armed_ = true;
+      last_ctrl_c_ = now;
+      if (is_running) {
+        StopWorker();
+      }
+      PushMessage("system", "Exit Hint", "Press Ctrl+C again within 2s to exit NeoAgent.");
+      return true;
+    }
+
     if (has_pending_permission) {
+      if (event == Event::y() || event == Event::Y()) {
+        ResolvePermission("allow");
+        return true;
+      }
+      if (event == Event::a() || event == Event::A()) {
+        ResolvePermission("always");
+        return true;
+      }
+      if (event == Event::n() || event == Event::N() || event == Event::Escape()) {
+        ResolvePermission("deny");
+        return true;
+      }
       return Component<NeoAgentTuiComponent>::OnEvent(std::move(event));
     }
 
@@ -631,11 +728,11 @@ class NeoAgentTuiComponent : public Component<NeoAgentTuiComponent> {
         CloseResumePicker();
         return true;
       }
-      if (event == Event::ArrowDown()) {
+      if (event == Event::ArrowDown() || event == Event::j()) {
         SetSelectedResume(selected_resume_idx + 1);
         return true;
       }
-      if (event == Event::ArrowUp()) {
+      if (event == Event::ArrowUp() || event == Event::k()) {
         SetSelectedResume(selected_resume_idx == 0 ? resume_sessions.size() - 1
                                                    : selected_resume_idx - 1);
         return true;
@@ -644,7 +741,7 @@ class NeoAgentTuiComponent : public Component<NeoAgentTuiComponent> {
         PickResumeSession(selected_resume_idx);
         return true;
       }
-      return Component<NeoAgentTuiComponent>::OnEvent(std::move(event));
+      return true;  // Consume other keys while picker is modal so focus cannot escape
     }
 
     // Esc: dismiss autocomplete, or cancel running generation
@@ -731,8 +828,8 @@ class NeoAgentTuiComponent : public Component<NeoAgentTuiComponent> {
         pending_perm_promise = prom;
         permission_title = req.is_plan_exit ? "Approve Plan & Exit Plan Mode"
                                             : ("Allow " + req.tool_name + "?");
-        permission_detail = req.is_plan_exit ? req.plan_content.substr(0, 1200)
-                                             : (req.summary + "\n" + req.input.dump(2));
+        permission_detail = truncate_modal_detail(
+            req.is_plan_exit ? req.plan_content : (req.summary + "\n" + req.input.dump(2)));
         has_pending_permission = true;
       });
       return fut.get();
@@ -775,6 +872,7 @@ class NeoAgentTuiComponent : public Component<NeoAgentTuiComponent> {
     Bind(permission_detail);
     Bind(has_resume_picker);
     Bind(resume_sessions);
+    Bind(show_composer);
     Bind(PickSuggestion);
     Bind(PickResumeSession);
     Bind(CloseResumePicker);
@@ -866,11 +964,13 @@ class NeoAgentTuiComponent : public Component<NeoAgentTuiComponent> {
       <if condition="{has_pending_permission}">
         <div class="perm-modal">
           <div class="perm-title">!  {permission_title}</div>
-          <div class="perm-detail">{permission_detail}</div>
+          <div class="perm-detail-box">
+            <pre class="perm-detail">{permission_detail}</pre>
+          </div>
           <div class="perm-actions">
-            <button onclick="ResolvePermission(allow)">1. Yes, allow once</button>
-            <button onclick="ResolvePermission(always)">2. Yes, allow for session</button>
-            <button onclick="ResolvePermission(deny)">3. No, deny</button>
+            <button onclick="ResolvePermission(allow)">1. Allow once (y)</button>
+            <button onclick="ResolvePermission(always)">2. Allow session (a)</button>
+            <button onclick="ResolvePermission(deny)">3. Deny (n/Esc)</button>
           </div>
         </div>
       </if>
@@ -878,8 +978,8 @@ class NeoAgentTuiComponent : public Component<NeoAgentTuiComponent> {
       <if condition="{has_resume_picker}">
         <div class="resume-modal">
           <div class="resume-header">
-            <span class="resume-title">◆  Resume Session (↑↓ select · Enter open · Esc cancel)</span>
-            <button onclick="CloseResumePicker">Close</button>
+            <span class="resume-title">◆  Resume Session</span>
+            <span class="resume-hint">↑↓ / j k select · Enter open · Esc cancel</span>
           </div>
           <div class="resume-list">
             <for each="{resume_sessions}" as="sess">
@@ -895,43 +995,45 @@ class NeoAgentTuiComponent : public Component<NeoAgentTuiComponent> {
         </div>
       </if>
 
-      <div class="composer">
-        <div class="prompt-line">
-          <span class="prompt-chevron">❯</span>
-          <input value="{prompt_input}" placeholder="Ask anything or type / for commands..." />
-          <if condition="{is_running}">
-            <button class="stop-pill" onclick="StopWorker">Esc to stop</button>
+      <if condition="{show_composer}">
+        <div class="composer">
+          <div class="prompt-line">
+            <span class="prompt-chevron">❯</span>
+            <input value="{prompt_input}" placeholder="Ask anything or type / for commands..." />
+            <if condition="{is_running}">
+              <button class="stop-pill" onclick="StopWorker">Esc to stop</button>
+            </if>
+          </div>
+
+          <if condition="{has_suggestions}">
+            <div class="suggestions">
+              <for each="{suggestions}" as="sug">
+                <div class="{sug.row_class}" onclick="PickSuggestion({$index})">
+                  <span class="sug-ptr">{sug.pointer}</span>
+                  <span class="sug-cmd">{sug.display}</span>
+                  <span class="sug-desc">{sug.description}</span>
+                </div>
+              </for>
+            </div>
           </if>
-        </div>
 
-        <if condition="{has_suggestions}">
-          <div class="suggestions">
-            <for each="{suggestions}" as="sug">
-              <div class="{sug.row_class}" onclick="PickSuggestion({$index})">
-                <span class="sug-ptr">{sug.pointer}</span>
-                <span class="sug-cmd">{sug.display}</span>
-                <span class="sug-desc">{sug.description}</span>
-              </div>
-            </for>
-          </div>
-        </if>
-
-        <div class="footer-bar">
-          <div class="footer-left">
-            <span class="{mode_class}">{mode_indicator}</span>
-            <span class="footer-hint"> · Tab complete · /help</span>
-          </div>
-          <div class="footer-right">
-            <span class="footer-model">{model_display}</span>
-            <span class="footer-sep"> · </span>
-            <span class="footer-sb">{sandbox_display}</span>
-            <span class="footer-sep"> · </span>
-            <span class="footer-tok">{usage_display}</span>
-            <span class="footer-sep"> · </span>
-            <span class="footer-cache">{cache_display}</span>
+          <div class="footer-bar">
+            <div class="footer-left">
+              <span class="{mode_class}">{mode_indicator}</span>
+              <span class="footer-hint"> · Tab complete · /help</span>
+            </div>
+            <div class="footer-right">
+              <span class="footer-model">{model_display}</span>
+              <span class="footer-sep"> · </span>
+              <span class="footer-sb">{sandbox_display}</span>
+              <span class="footer-sep"> · </span>
+              <span class="footer-tok">{usage_display}</span>
+              <span class="footer-sep"> · </span>
+              <span class="footer-cache">{cache_display}</span>
+            </div>
           </div>
         </div>
-      </div>
+      </if>
     </div>
 
     <style>
@@ -1105,6 +1207,10 @@ class NeoAgentTuiComponent : public Component<NeoAgentTuiComponent> {
         font-weight: bold;
       }
       .perm-modal {
+        display: flex;
+        flex-direction: column;
+        flex-shrink: 0;
+        max-height: 16;
         border: round;
         border-color: rgb(210, 153, 34);
         background-color: var(--surface);
@@ -1114,17 +1220,26 @@ class NeoAgentTuiComponent : public Component<NeoAgentTuiComponent> {
       .perm-title {
         color: rgb(210, 153, 34);
         font-weight: bold;
+        flex-shrink: 0;
+      }
+      .perm-detail-box {
+        max-height: 8;
+        overflow-y: auto;
+        margin-top: 1;
       }
       .perm-detail {
         color: var(--fg);
-        margin-top: 1;
       }
       .perm-actions {
         display: flex;
+        flex-shrink: 0;
         gap: 2;
         margin-top: 1;
       }
       .resume-modal {
+        display: flex;
+        flex-direction: column;
+        flex-shrink: 0;
         border: round;
         border-color: var(--coral);
         background-color: var(--surface);
@@ -1134,11 +1249,21 @@ class NeoAgentTuiComponent : public Component<NeoAgentTuiComponent> {
       .resume-header {
         display: flex;
         justify-content: space-between;
+        flex-shrink: 0;
         margin-bottom: 1;
       }
       .resume-title {
         color: var(--coral);
         font-weight: bold;
+      }
+      .resume-hint {
+        color: var(--muted);
+      }
+      .resume-list {
+        display: flex;
+        flex-direction: column;
+        max-height: 10;
+        overflow-y: auto;
       }
       .resume-row {
         display: flex;
