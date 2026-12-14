@@ -124,6 +124,7 @@ class NeoAgentTuiComponent : public Component<NeoAgentTuiComponent> {
   std::string spinner_text = "Thinking...";
   bool is_running = false;
   bool had_stream_error = false;
+  bool pending_scroll_to_bottom = false;
   std::string md_stylesheet{kMarkdownStylesheet};
 
   // Input & Slash Autocomplete state
@@ -294,9 +295,23 @@ class NeoAgentTuiComponent : public Component<NeoAgentTuiComponent> {
     UpdateSuggestions();
   }
 
+  void ScrollToBottom() {
+    if (auto el = QueryElement(".transcript")) {
+      el.SetScrollY(100000000, false);
+    }
+    if (auto end = QueryElement("#transcript-end")) {
+      end.ScrollIntoView();
+    }
+  }
+
   bool Digest() override {
     UpdateSuggestions();
-    return Component<NeoAgentTuiComponent>::Digest();
+    const bool changed = Component<NeoAgentTuiComponent>::Digest();
+    if (pending_scroll_to_bottom) {
+      pending_scroll_to_bottom = false;
+      ScrollToBottom();
+    }
+    return changed;
   }
 
   void PushMessage(std::string kind, std::string title, std::string body, std::string extra = "") {
@@ -304,6 +319,7 @@ class NeoAgentTuiComponent : public Component<NeoAgentTuiComponent> {
     if (messages.size() > 200) {
       messages.erase(messages.begin());
     }
+    pending_scroll_to_bottom = true;
   }
 
   void HandleSlashCommand(const std::string& cmd) {
@@ -502,6 +518,7 @@ class NeoAgentTuiComponent : public Component<NeoAgentTuiComponent> {
                 case core::AgentEventType::TextDelta:
                   spinner_text = "Responding...";
                   streaming_text += ev.text;
+                  pending_scroll_to_bottom = true;
                   break;
                 case core::AgentEventType::ThinkingDelta:
                   spinner_text = "Reasoning...";
@@ -842,6 +859,7 @@ class NeoAgentTuiComponent : public Component<NeoAgentTuiComponent> {
               <markdown content="{streaming_text}" stylesheet="{md_stylesheet}" />
             </div>
           </if>
+          <div id="transcript-end"></div>
         </div>
       </div>
 
