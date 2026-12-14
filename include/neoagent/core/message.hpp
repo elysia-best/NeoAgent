@@ -4,9 +4,46 @@
 
 #include <cstdint>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace neoagent::core {
+
+// Validates UTF-8 and replaces any invalid byte sequences with U+FFFD so
+// nlohmann::json::dump() can never throw type_error.316 on binary/GBK tool output.
+inline std::string sanitize_utf8(std::string_view input) {
+  std::string out;
+  out.reserve(input.size());
+  size_t i = 0;
+  const size_t n = input.size();
+  while (i < n) {
+    const unsigned char c = static_cast<unsigned char>(input[i]);
+    if (c < 0x80) {
+      out.push_back(static_cast<char>(c));
+      ++i;
+    } else if ((c & 0xE0) == 0xC0 && i + 1 < n &&
+               (static_cast<unsigned char>(input[i + 1]) & 0xC0) == 0x80 &&
+               c >= 0xC2) {
+      out.append(input.substr(i, 2));
+      i += 2;
+    } else if ((c & 0xF0) == 0xE0 && i + 2 < n &&
+               (static_cast<unsigned char>(input[i + 1]) & 0xC0) == 0x80 &&
+               (static_cast<unsigned char>(input[i + 2]) & 0xC0) == 0x80) {
+      out.append(input.substr(i, 3));
+      i += 3;
+    } else if ((c & 0xF8) == 0xF0 && i + 3 < n && c <= 0xF4 &&
+               (static_cast<unsigned char>(input[i + 1]) & 0xC0) == 0x80 &&
+               (static_cast<unsigned char>(input[i + 2]) & 0xC0) == 0x80 &&
+               (static_cast<unsigned char>(input[i + 3]) & 0xC0) == 0x80) {
+      out.append(input.substr(i, 4));
+      i += 4;
+    } else {
+      out.append("\xEF\xBF\xBD");  // U+FFFD replacement character
+      ++i;
+    }
+  }
+  return out;
+}
 
 enum class Role { User, Assistant, System };
 
@@ -147,12 +184,20 @@ struct Message {
 };
 
 struct TokenUsage {
-  int64_t input_tokens = 0;
+  int64_t input_tokens = 0;       // Total prompt tokens (including cached)
   int64_t output_tokens = 0;
-  int64_t cache_read_tokens = 0;
+  int64_t cache_read_tokens = 0;  // Prompt tokens served from cache
   int64_t cache_write_tokens = 0;
 
   int64_t total() const noexcept { return input_tokens + output_tokens; }
+
+  double cache_hit_percent() const noexcept {
+    if (input_tokens <= 0 || cache_read_tokens <= 0) return 0.0;
+    const double pct = (static_cast<double>(cache_read_tokens) * 100.0) /
+                       static_cast<double>(input_tokens);
+    return pct > 100.0 ? 100.0 : pct;
+  }
+
   void add(const TokenUsage& other) noexcept {
     input_tokens += other.input_tokens;
     output_tokens += other.output_tokens;

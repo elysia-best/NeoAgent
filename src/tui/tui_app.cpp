@@ -113,6 +113,7 @@ class NeoAgentTuiComponent : public Component<NeoAgentTuiComponent> {
   std::string mode_class = "mode-default";
   std::string sandbox_display;
   std::string usage_display;
+  std::string cache_display;
   std::string goal_banner;
   bool has_goal = false;
   bool show_welcome = true;
@@ -154,6 +155,8 @@ class NeoAgentTuiComponent : public Component<NeoAgentTuiComponent> {
     model_display = engine->settings().active_provider + " / " + engine->settings().effective_model();
     sandbox_display = engine->settings().sandbox_enabled ? "sandbox:on" : "sandbox:off";
     usage_display = std::to_string(engine->total_usage().total()) + " tok";
+    const int cache_pct = static_cast<int>(engine->total_usage().cache_hit_percent() + 0.5);
+    cache_display = "cache " + std::to_string(cache_pct) + "%";
 
     const auto mode = engine->permissions().mode;
     switch (mode) {
@@ -738,6 +741,7 @@ class NeoAgentTuiComponent : public Component<NeoAgentTuiComponent> {
     Bind(mode_class);
     Bind(sandbox_display);
     Bind(usage_display);
+    Bind(cache_display);
     Bind(goal_banner);
     Bind(has_goal);
     Bind(show_welcome);
@@ -905,6 +909,8 @@ class NeoAgentTuiComponent : public Component<NeoAgentTuiComponent> {
             <span class="footer-sb">{sandbox_display}</span>
             <span class="footer-sep"> · </span>
             <span class="footer-tok">{usage_display}</span>
+            <span class="footer-sep"> · </span>
+            <span class="footer-cache">{cache_display}</span>
           </div>
         </div>
       </div>
@@ -1210,6 +1216,7 @@ class NeoAgentTuiComponent : public Component<NeoAgentTuiComponent> {
       .footer-model { color: var(--fg); }
       .footer-sb { color: rgb(63, 185, 80); }
       .footer-tok { color: var(--muted); }
+      .footer-cache { color: rgb(125, 211, 252); }
       .footer-sep { color: var(--border); }
     </style>
   )html";

@@ -126,7 +126,9 @@ class OpenAiCompatProvider final : public ModelProvider {
       opts.headers["Authorization"] = "Bearer " + api_key;
     }
 
-    const std::string body = build_openai_payload(req, cfg_.compat_profile).dump();
+    const std::string body =
+        build_openai_payload(req, cfg_.compat_profile)
+            .dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
     net::SseParser parser;
     std::map<int, std::string> tool_ids;
     std::string raw_error_body;
@@ -138,10 +140,17 @@ class OpenAiCompatProvider final : public ModelProvider {
       try {
         auto j = nlohmann::json::parse(ev.data);
         if (j.contains("usage") && j["usage"].is_object()) {
+          const auto& u = j["usage"];
           core::StreamEvent se;
           se.type = core::StreamEventType::Usage;
-          se.usage.input_tokens = j["usage"].value("prompt_tokens", int64_t{0});
-          se.usage.output_tokens = j["usage"].value("completion_tokens", int64_t{0});
+          se.usage.input_tokens = u.value("prompt_tokens", int64_t{0});
+          se.usage.output_tokens = u.value("completion_tokens", int64_t{0});
+          if (u.contains("prompt_tokens_details") && u["prompt_tokens_details"].is_object()) {
+            se.usage.cache_read_tokens =
+                u["prompt_tokens_details"].value("cached_tokens", int64_t{0});
+          } else if (u.contains("prompt_cache_hit_tokens")) {
+            se.usage.cache_read_tokens = u.value("prompt_cache_hit_tokens", int64_t{0});
+          }
           if (on_event) on_event(se);
         }
         if (!j.contains("choices") || !j["choices"].is_array() || j["choices"].empty()) {

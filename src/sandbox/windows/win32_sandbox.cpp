@@ -26,6 +26,30 @@ std::wstring utf8_to_wide(const std::string& s) {
   return out;
 }
 
+std::string wide_to_utf8(const std::wstring& w) {
+  if (w.empty()) return {};
+  const int len =
+      WideCharToMultiByte(CP_UTF8, 0, w.data(), static_cast<int>(w.size()), nullptr, 0, nullptr, nullptr);
+  if (len <= 0) return {};
+  std::string out(static_cast<size_t>(len), '\0');
+  WideCharToMultiByte(CP_UTF8, 0, w.data(), static_cast<int>(w.size()), out.data(), len, nullptr, nullptr);
+  return out;
+}
+
+// If console output is not valid UTF-8 (e.g. GBK/CP936 from cmd.exe), convert from CP_ACP to UTF-8.
+std::string ensure_utf8_console_output(const std::string& raw) {
+  if (raw.empty()) return raw;
+  const int utf8_check =
+      MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, raw.data(), static_cast<int>(raw.size()), nullptr, 0);
+  if (utf8_check > 0) return raw;
+
+  const int wlen = MultiByteToWideChar(CP_ACP, 0, raw.data(), static_cast<int>(raw.size()), nullptr, 0);
+  if (wlen <= 0) return raw;
+  std::wstring wide(static_cast<size_t>(wlen), L'\0');
+  MultiByteToWideChar(CP_ACP, 0, raw.data(), static_cast<int>(raw.size()), wide.data(), wlen);
+  return wide_to_utf8(wide);
+}
+
 std::wstring quote_arg(const std::wstring& arg) {
   if (arg.empty()) return L"\"\"";
   if (arg.find_first_of(L" \t\"") == std::wstring::npos) return arg;
@@ -243,6 +267,8 @@ SandboxResult SandboxRunner::run_process(const std::string& executable,
 
   drain_pipe(out_read, result.stdout_text, false, on_output);
   drain_pipe(err_read, result.stderr_text, true, on_output);
+  result.stdout_text = ensure_utf8_console_output(result.stdout_text);
+  result.stderr_text = ensure_utf8_console_output(result.stderr_text);
 
   DWORD exit_code = 0;
   if (GetExitCodeProcess(pi.hProcess, &exit_code)) {

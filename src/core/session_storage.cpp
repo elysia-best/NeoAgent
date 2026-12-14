@@ -86,7 +86,7 @@ bool SessionStorage::append_message(const std::string& session_id, const Message
   std::ofstream ofs(session_path(session_id), std::ios::app);
   if (!ofs) return false;
   nlohmann::json line = {{"type", "message"}, {"message", msg.to_json()}};
-  ofs << line.dump() << "\n";
+  ofs << line.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace) << "\n";
   return ofs.good();
 }
 
@@ -95,7 +95,7 @@ bool SessionStorage::append_goal_snapshot(const std::string& session_id,
   std::ofstream ofs(session_path(session_id), std::ios::app);
   if (!ofs) return false;
   nlohmann::json line = {{"type", "goal"}, {"goal", goal.to_json()}};
-  ofs << line.dump() << "\n";
+  ofs << line.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace) << "\n";
   return ofs.good();
 }
 

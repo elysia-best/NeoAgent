@@ -69,7 +69,8 @@ class AnthropicProvider final : public ModelProvider {
     opts.headers["anthropic-version"] = "2023-06-01";
     opts.headers["Accept"] = "text/event-stream";
 
-    const std::string body = build_anthropic_payload(req).dump();
+    const std::string body =
+        build_anthropic_payload(req).dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
     net::SseParser parser;
     std::map<int, std::string> active_tool_ids;
     std::string raw_error_body;
@@ -86,9 +87,10 @@ class AnthropicProvider final : public ModelProvider {
           const auto& u = j["message"]["usage"];
           core::StreamEvent se;
           se.type = core::StreamEventType::Usage;
-          se.usage.input_tokens = u.value("input_tokens", int64_t{0});
           se.usage.cache_read_tokens = u.value("cache_read_input_tokens", int64_t{0});
           se.usage.cache_write_tokens = u.value("cache_creation_input_tokens", int64_t{0});
+          se.usage.input_tokens = u.value("input_tokens", int64_t{0}) +
+                                  se.usage.cache_read_tokens + se.usage.cache_write_tokens;
           if (on_event) on_event(se);
         } else if (type == "content_block_start" && j.contains("content_block")) {
           const int idx = j.value("index", 0);

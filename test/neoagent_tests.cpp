@@ -340,3 +340,23 @@ TEST_CASE("System prompt loads CLAUDE.md/AGENTS.md and supports override/append"
 
   std::filesystem::remove_all(tmp);
 }
+
+TEST_CASE("TokenUsage computes Cache Hit percentage accurately", "[usage]") {
+  neoagent::core::TokenUsage u;
+  CHECK(u.cache_hit_percent() == 0.0);
+
+  u.input_tokens = 1000;
+  u.cache_read_tokens = 750;
+  u.output_tokens = 200;
+  CHECK(u.total() == 1200);
+  CHECK(u.cache_hit_percent() == 75.0);
+}
+
+TEST_CASE("sanitize_utf8 handles invalid GBK/binary bytes safely for JSON", "[utf8]") {
+  std::string broken = "hello \xB4\xED\xCE\xF3 world";
+  std::string clean = neoagent::core::sanitize_utf8(broken);
+  nlohmann::json j = {{"text", clean}};
+  CHECK_NOTHROW(j.dump());
+  CHECK(clean.find("hello ") == 0);
+  CHECK(clean.find(" world") != std::string::npos);
+}

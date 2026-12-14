@@ -19,7 +19,7 @@ AcpServer::AcpServer(std::filesystem::path default_cwd,
 
 void AcpServer::send_json(const nlohmann::json& j) {
   std::lock_guard lock(write_mutex_);
-  out_ << j.dump() << "\n";
+  out_ << j.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace) << "\n";
   out_.flush();
 }
 

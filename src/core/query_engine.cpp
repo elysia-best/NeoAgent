@@ -15,11 +15,20 @@ namespace {
 constexpr size_t kMaxToolOutputBytes = 64 * 1024;
 
 std::string truncate_output(std::string s) {
+  s = sanitize_utf8(s);
   if (s.size() <= kMaxToolOutputBytes) return s;
-  const size_t half = kMaxToolOutputBytes / 2;
-  return s.substr(0, half) + "\n\n... [truncated " +
+  size_t head_end = kMaxToolOutputBytes / 2;
+  // Back up to avoid splitting a multi-byte UTF-8 sequence
+  while (head_end > 0 && (static_cast<unsigned char>(s[head_end]) & 0xC0) == 0x80) {
+    --head_end;
+  }
+  size_t tail_start = s.size() - (kMaxToolOutputBytes / 2);
+  while (tail_start < s.size() && (static_cast<unsigned char>(s[tail_start]) & 0xC0) == 0x80) {
+    ++tail_start;
+  }
+  return s.substr(0, head_end) + "\n\n... [truncated " +
          std::to_string(s.size() - kMaxToolOutputBytes) + " bytes] ...\n\n" +
-         s.substr(s.size() - half);
+         s.substr(tail_start);
 }
 }  // namespace
 
