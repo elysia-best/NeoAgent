@@ -7,6 +7,7 @@
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <windows.h>
+#include <aclapi.h>
 #include <sddl.h>
 
 #include <array>
@@ -95,7 +96,30 @@ HANDLE create_sandbox_job(const SandboxPolicy& policy) {
   return job;
 }
 
-HANDLE create_restricted_low_token() {
+bool grant_low_integrity_label(const std::wstring& dir_path) {
+  if (dir_path.empty()) return false;
+  PSECURITY_DESCRIPTOR sd = nullptr;
+  // Mandatory Label: Object Inherit + Container Inherit, No-Write-Up, Low Integrity
+  if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(
+          L"S:(ML;OICI;NW;;;LW)", SDDL_REVISION_1, &sd, nullptr)) {
+    return false;
+  }
+  BOOL sacl_present = FALSE;
+  BOOL sacl_defaulted = FALSE;
+  PACL sacl = nullptr;
+  bool ok = false;
+  if (GetSecurityDescriptorSacl(sd, &sacl_present, &sacl, &sacl_defaulted) && sacl_present) {
+    std::wstring mutable_path = dir_path;
+    const DWORD rc = SetNamedSecurityInfoW(mutable_path.data(), SE_FILE_OBJECT,
+                                           LABEL_SECURITY_INFORMATION, nullptr, nullptr, nullptr,
+                                           sacl);
+    ok = (rc == ERROR_SUCCESS);
+  }
+  LocalFree(sd);
+  return ok;
+}
+
+HANDLE create_restricted_token(bool low_integrity) {
   HANDLE process_token = nullptr;
   if (!OpenProcessToken(GetCurrentProcess(),
                         TOKEN_DUPLICATE | TOKEN_ASSIGN_PRIMARY | TOKEN_QUERY |
@@ -110,14 +134,16 @@ HANDLE create_restricted_low_token() {
   CloseHandle(process_token);
   if (!ok || !restricted) return nullptr;
 
-  PSID low_sid = nullptr;
-  if (ConvertStringSidToSidW(L"S-1-16-4096", &low_sid)) {
-    TOKEN_MANDATORY_LABEL tml{};
-    tml.Label.Attributes = SE_GROUP_INTEGRITY;
-    tml.Label.Sid = low_sid;
-    SetTokenInformation(restricted, TokenIntegrityLevel, &tml,
-                        sizeof(TOKEN_MANDATORY_LABEL) + GetLengthSid(low_sid));
-    LocalFree(low_sid);
+  if (low_integrity) {
+    PSID low_sid = nullptr;
+    if (ConvertStringSidToSidW(L"S-1-16-4096", &low_sid)) {
+      TOKEN_MANDATORY_LABEL tml{};
+      tml.Label.Attributes = SE_GROUP_INTEGRITY;
+      tml.Label.Sid = low_sid;
+      SetTokenInformation(restricted, TokenIntegrityLevel, &tml,
+                          sizeof(TOKEN_MANDATORY_LABEL) + GetLengthSid(low_sid));
+      LocalFree(low_sid);
+    }
   }
   return restricted;
 }
@@ -198,9 +224,17 @@ SandboxResult SandboxRunner::run_process(const std::string& executable,
   BOOL created = FALSE;
   HANDLE restricted_token = nullptr;
   bool used_restricted_token = false;
+  bool low_integrity_applied = false;
 
   if (policy.enabled) {
-    restricted_token = create_restricted_low_token();
+    // Allow Low-Integrity child processes to write ONLY inside working_dir (and explicit writable_paths)
+    if (!cwd_w.empty()) {
+      low_integrity_applied = grant_low_integrity_label(cwd_w);
+    }
+    for (const auto& wp : policy.writable_paths) {
+      grant_low_integrity_label(utf8_to_wide(wp));
+    }
+    restricted_token = create_restricted_token(low_integrity_applied);
     if (restricted_token) {
       created = CreateProcessAsUserW(restricted_token, nullptr, cmd_buf.data(), nullptr, nullptr,
                                      TRUE, flags, nullptr, cwd_ptr, &si, &pi);
@@ -231,7 +265,13 @@ SandboxResult SandboxRunner::run_process(const std::string& executable,
     job = create_sandbox_job(policy);
     if (job && AssignProcessToJobObject(job, pi.hProcess)) {
       result.sandbox_applied = true;
-      result.sandbox_note = used_restricted_token ? "win32-job+restricted-token" : "win32-job";
+      if (used_restricted_token && low_integrity_applied) {
+        result.sandbox_note = "win32-job+low-integrity-cwd";
+      } else if (used_restricted_token) {
+        result.sandbox_note = "win32-job+restricted-token";
+      } else {
+        result.sandbox_note = "win32-job";
+      }
     }
   }
 

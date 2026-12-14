@@ -17,6 +17,33 @@ std::filesystem::path resolve_path(const std::filesystem::path& working_dir,
   return working_dir / p;
 }
 
+bool is_within_dir(const std::filesystem::path& base_dir, const std::filesystem::path& target) {
+  std::error_code ec;
+  const auto base = std::filesystem::weakly_canonical(base_dir, ec);
+  const auto cand = std::filesystem::weakly_canonical(target, ec);
+  if (ec || base.empty() || cand.empty()) return false;
+  auto bi = base.begin();
+  auto ci = cand.begin();
+  for (; bi != base.end(); ++bi, ++ci) {
+    if (ci == cand.end() || *bi != *ci) return false;
+  }
+  return true;
+}
+
+bool is_write_allowed_by_sandbox(const ToolExecutionContext& ctx,
+                                 const std::filesystem::path& target) {
+  if (!ctx.settings || !ctx.settings->sandbox_enabled) return true;
+  if (is_within_dir(ctx.working_dir, target)) return true;
+  if (ctx.permissions && !ctx.permissions->plan_file_path.empty()) {
+    std::error_code ec;
+    if (std::filesystem::weakly_canonical(target, ec) ==
+        std::filesystem::weakly_canonical(ctx.permissions->plan_file_path, ec)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 bool should_skip_dir(const std::string& name) {
   return name == ".git" || name == "node_modules" || name == "out" || name == "build" ||
          name == ".cache" || name == "third_party";
@@ -122,6 +149,9 @@ class FileWriteTool final : public Tool {
     const std::string content = input.value("content", "");
     if (raw.empty()) return {"Missing required 'path'", true, ""};
     const auto p = resolve_path(ctx.working_dir, raw);
+    if (!is_write_allowed_by_sandbox(ctx, p)) {
+      return {"Sandbox policy denied FileWrite outside working directory: " + p.string(), true, ""};
+    }
 
     std::error_code ec;
     if (p.has_parent_path()) {
@@ -170,6 +200,9 @@ class FileEditTool final : public Tool {
     }
 
     const auto p = resolve_path(ctx.working_dir, raw);
+    if (!is_write_allowed_by_sandbox(ctx, p)) {
+      return {"Sandbox policy denied FileEdit outside working directory: " + p.string(), true, ""};
+    }
     std::ifstream ifs(p, std::ios::binary);
     if (!ifs) return {"Failed to open file: " + p.string(), true, ""};
     std::ostringstream buf;

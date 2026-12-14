@@ -243,16 +243,41 @@ TEST_CASE("ACP server handles initialize, session/new, and session/prompt over n
   std::filesystem::remove_all(tmp);
 }
 
-TEST_CASE("Cross-platform sandbox executes commands and enforces timeout", "[sandbox]") {
+TEST_CASE("Cross-platform sandbox executes commands and allows writes only in working_dir",
+          "[sandbox]") {
+  const auto tmp = std::filesystem::temp_directory_path() / "neoagent_sandbox_cwd_test";
+  std::filesystem::remove_all(tmp);
+  std::filesystem::create_directories(tmp);
+
   neoagent::sandbox::SandboxPolicy policy;
   policy.enabled = true;
-  policy.working_dir = std::filesystem::temp_directory_path().string();
+  policy.working_dir = tmp.string();
   policy.timeout_ms = 5000;
 
-  auto res = neoagent::sandbox::SandboxRunner::run_shell("echo neoagent_sandbox_ok", policy);
+  auto res = neoagent::sandbox::SandboxRunner::run_shell(
+      "echo neoagent_sandbox_ok > inside.txt", policy);
   CHECK(res.error.empty());
   CHECK(res.exit_code == 0);
-  CHECK(res.stdout_text.find("neoagent_sandbox_ok") != std::string::npos);
+  CHECK(std::filesystem::exists(tmp / "inside.txt"));
+
+  // FileWrite tool must also enforce working_dir boundary when sandbox is enabled
+  neoagent::tools::ToolRegistry reg;
+  reg.register_builtins();
+  neoagent::config::Settings settings;
+  settings.sandbox_enabled = true;
+  neoagent::tools::ToolExecutionContext ctx;
+  ctx.working_dir = tmp;
+  ctx.settings = &settings;
+
+  auto ok_w = reg.find("FileWrite")->execute({{"path", "allowed.txt"}, {"content", "ok"}}, ctx);
+  CHECK_FALSE(ok_w.is_error);
+
+  auto blocked_w =
+      reg.find("FileWrite")->execute({{"path", "../escaped_outside.txt"}, {"content", "no"}}, ctx);
+  CHECK(blocked_w.is_error);
+  CHECK_FALSE(std::filesystem::exists(tmp.parent_path() / "escaped_outside.txt"));
+
+  std::filesystem::remove_all(tmp);
 }
 
 TEST_CASE("SlashCompleter suggests top-level commands and provider/mode arguments", "[tui][completer]") {
