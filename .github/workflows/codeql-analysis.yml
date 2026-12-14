@@ -1,0 +1,46 @@
+name: CodeQL
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+  schedule:
+    - cron: '38 0 * * 5'
+  workflow_dispatch:
+
+jobs:
+  analyze:
+    name: Analyze (C++ GCC)
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+      contents: read
+      security-events: write
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install GCC, CMake, Ninja, and static OpenSSL
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y g++ cmake ninja-build libssl-dev
+
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@v3
+        with:
+          languages: cpp
+          build-mode: manual
+
+      - name: Configure and Build NeoAgent
+        run: |
+          cmake --preset linux-gcc-debug \
+            -DNEOAGENT_STATIC_LINK=ON \
+            -DNEOAGENT_BUILD_TESTS=OFF
+          cmake --build out/build/linux-gcc-debug -j "$(nproc)"
+
+      - name: Perform CodeQL Analysis
+        uses: github/codeql-action/analyze@v3
+        with:
+          category: "/language:cpp"

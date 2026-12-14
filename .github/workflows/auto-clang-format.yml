@@ -1,0 +1,28 @@
+name: auto-clang-format
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  format:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: DoozyX/clang-format-lint-action@v0.20
+        with:
+          source: 'include src test'
+          exclude: './src/sandbox/linux/bpf_helper.h ./src/sandbox/linux/bpf_helper.c'
+          extensions: 'h,cpp,hpp'
+          clangFormatVersion: 19
+          inplace: true
+      - uses: EndBug/add-and-commit@v9
+        with:
+          author_name: Clang Robot
+          author_email: robot@users.noreply.github.com
+          message: ':art: Committing clang-format changes'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
